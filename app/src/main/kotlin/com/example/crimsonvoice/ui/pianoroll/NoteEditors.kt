@@ -41,7 +41,7 @@ fun LyricG2pDialog(
     onDismiss: () -> Unit,
 ) {
     var lyric by remember(note.id) { mutableStateOf(note.lyric) }
-    var manualOverride by remember(note.id) { mutableStateOf(false) }
+    var manualOverride by remember(note.id) { mutableStateOf(note.phonemes.isNotEmpty()) }
     var phonemesText by remember(note.id) {
         val initial = if (note.phonemes.isNotEmpty()) {
             note.phonemes
@@ -55,7 +55,7 @@ fun LyricG2pDialog(
         if (manualOverride) {
             SimpleG2pConverter.parseManualPhonemes(phonemesText)
         } else {
-            SimpleG2pConverter.convertToPhonemes(lyric)
+            emptyList()
         }
     }
 
@@ -111,7 +111,7 @@ fun LyricG2pDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "Tokens: ${resolvedPhonemes.joinToString(", ")}",
+                        text = if (manualOverride) "Tokens: ${resolvedPhonemes.joinToString(", ")}" else "Auto (CMUdict / G2P)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

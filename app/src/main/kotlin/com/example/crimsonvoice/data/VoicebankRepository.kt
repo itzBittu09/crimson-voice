@@ -6,6 +6,9 @@ import android.provider.DocumentsContract
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
@@ -104,6 +107,7 @@ class VoicebankRepository(filesDir: File) {
             }
             if (file.name.equals("oto.ini", ignoreCase = true)) {
                 hasOto = true
+                normalizeOtoIniToUtf8(file)
             } else if (file.extension.equals("wav", ignoreCase = true)) {
                 wavCount++
             }
@@ -174,11 +178,33 @@ class VoicebankRepository(filesDir: File) {
 
     private fun shouldCopyVoicebankAsset(fileName: String): Boolean {
         val lower = fileName.lowercase()
-        return lower.endsWith(".wav") || lower == "oto.ini" || lower == "character.txt"
+        return lower.endsWith(".wav") || lower == "oto.ini" || lower == "character.txt" || lower == "prefix.map"
     }
 
     private fun sanitizeSegment(name: String): String =
         name.replace('/', '_').replace('\\', '_').replace("..", "_")
+
+    private fun normalizeOtoIniToUtf8(file: File) {
+        runCatching {
+            val bytes = file.readBytes()
+            val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            try {
+                utf8Decoder.decode(ByteBuffer.wrap(bytes))
+                return // Already valid UTF-8
+            } catch (_: Exception) {
+                // Not valid UTF-8; decode as Shift_JIS (CP932) and rewrite as UTF-8
+            }
+            val sjis = runCatching { Charset.forName("Shift_JIS") }.getOrNull() ?: return
+            val decoded = sjis.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+            AtomicFileStorage.writeUtf8Atomic(file, decoded)
+        }
+    }
 
     private fun buildVoicebankId(displayName: String): String {
         val slug = displayName.lowercase()

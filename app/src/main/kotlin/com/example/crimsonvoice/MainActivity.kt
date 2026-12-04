@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +55,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.crimsonvoice.data.ProjectSummary
 import com.example.crimsonvoice.ui.theme.CrimsonVoiceTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -97,7 +100,7 @@ private fun ProjectManagerScreen(
 ) {
     val settings by app.settings.collectAsState()
     val activeProjectId by app.activeProjectId.collectAsState()
-    var projects by remember(refreshTrigger) { mutableStateOf(app.projectRepository.listProjects()) }
+    var projects by remember { mutableStateOf<List<ProjectSummary>>(emptyList()) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectSummary?>(null) }
@@ -106,7 +109,17 @@ private fun ProjectManagerScreen(
     val scope = rememberCoroutineScope()
 
     fun refreshProjects() {
-        projects = app.projectRepository.listProjects()
+        scope.launch {
+            projects = withContext(Dispatchers.IO) {
+                app.projectRepository.listProjects()
+            }
+        }
+    }
+
+    LaunchedEffect(refreshTrigger) {
+        projects = withContext(Dispatchers.IO) {
+            app.projectRepository.listProjects()
+        }
     }
 
     fun openProject(summary: ProjectSummary) {

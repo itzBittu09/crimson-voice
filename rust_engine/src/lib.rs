@@ -119,7 +119,6 @@ impl VocalEngine {
             None
         } else if let Ok(mut lib) = self.voicebanks.lock() {
             lib.get_or_load(voicebank_path, self.cache.sample_rate)
-                .cloned()
         } else {
             None
         };
@@ -127,7 +126,7 @@ impl VocalEngine {
             midi_note,
             lyric,
             phonemes,
-            vb.as_ref(),
+            vb.as_deref(),
             &self.g2p,
             self.cache.sample_rate,
         );

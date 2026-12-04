@@ -99,11 +99,6 @@ class PianoRollActivity : ComponentActivity() {
         app.sessionState.saveActiveProjectIfDirty()
     }
 
-    override fun onStop() {
-        super.onStop()
-        app.sessionState.saveActiveProjectIfDirty()
-    }
-
     companion object {
         const val EXTRA_PROJECT_ID = "project_id"
         const val EXTRA_TRACK_ID = "track_id"

@@ -44,9 +44,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.crimsonvoice.data.ImportedVoicebank
 import com.example.crimsonvoice.data.VocalTrack
 import com.example.crimsonvoice.ui.composer.LoopRangeDialog
 import com.example.crimsonvoice.ui.composer.MissingVoicebankDialog
@@ -69,6 +72,7 @@ import kotlinx.coroutines.withContext
 
 class ProjectComposerActivity : ComponentActivity() {
     private val app by lazy { application as CrimsonVoiceApp }
+    private var resumeTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,7 +92,9 @@ class ProjectComposerActivity : ComponentActivity() {
                     ProjectComposerScreen(
                         app = app,
                         projectId = projectId,
+                        refreshTrigger = resumeTick,
                         onBack = {
+                            app.sessionState.pausePlayback()
                             app.sessionState.saveActiveProjectIfDirty()
                             finish()
                         },
@@ -111,14 +117,21 @@ class ProjectComposerActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumeTick++
+    }
+
     override fun onPause() {
         super.onPause()
         app.sessionState.saveActiveProjectIfDirty()
     }
 
-    override fun onStop() {
-        super.onStop()
-        app.sessionState.saveActiveProjectIfDirty()
+    override fun onDestroy() {
+        if (isFinishing) {
+            app.sessionState.pausePlayback()
+        }
+        super.onDestroy()
     }
 
     companion object {
@@ -187,6 +200,7 @@ private fun MissingProjectFallback(
 private fun ProjectComposerScreen(
     app: CrimsonVoiceApp,
     projectId: String,
+    refreshTrigger: Int,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPianoRoll: (trackId: String) -> Unit,
@@ -208,8 +222,9 @@ private fun ProjectComposerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var voicebanks by remember { mutableStateOf(app.voicebankRepository.listVoicebanks()) }
-    var deferredVoicebankTrackIds by remember(projectId) { mutableStateOf(setOf<String>()) }
+    var voicebanks by remember { mutableStateOf<List<ImportedVoicebank>>(emptyList()) }
+    var voicebanksLoaded by remember { mutableStateOf(false) }
+    var deferredVoicebankTrackIds by rememberSaveable(projectId) { mutableStateOf(emptyList<String>()) }
     var voicebankPickerTrack by remember { mutableStateOf<VocalTrack?>(null) }
     var renameTrackTarget by remember { mutableStateOf<VocalTrack?>(null) }
     var deleteTrackTarget by remember { mutableStateOf<VocalTrack?>(null) }
@@ -220,22 +235,29 @@ private fun ProjectComposerScreen(
 
     fun trackVoicebankStatus(track: VocalTrack): VoicebankStatus {
         val link = track.voicebankLink ?: return VoicebankStatus.UNASSIGNED
-        return if (app.voicebankRepository.validateVoicebank(link)) {
-            VoicebankStatus.LINKED
+        val matched = voicebanks.any {
+            (it.internalPath == link.internalPath || it.voicebankId == link.voicebankId) &&
+                it.wavFileCount > 0
+        }
+        return if (matched) VoicebankStatus.LINKED else VoicebankStatus.BROKEN
+    }
+
+    val pendingMissingTrack = remember(activeProject.tracks, voicebanks, voicebanksLoaded, deferredVoicebankTrackIds) {
+        if (!voicebanksLoaded) {
+            null
         } else {
-            VoicebankStatus.BROKEN
+            activeProject.tracks.firstOrNull { track ->
+                track.trackId !in deferredVoicebankTrackIds &&
+                    trackVoicebankStatus(track) != VoicebankStatus.LINKED
+            }
         }
     }
 
-    val pendingMissingTrack = remember(activeProject.tracks, voicebanks, deferredVoicebankTrackIds) {
-        activeProject.tracks.firstOrNull { track ->
-            track.trackId !in deferredVoicebankTrackIds &&
-                trackVoicebankStatus(track) != VoicebankStatus.LINKED
+    LaunchedEffect(projectId, refreshTrigger) {
+        voicebanks = withContext(Dispatchers.IO) {
+            app.voicebankRepository.listVoicebanks()
         }
-    }
-
-    LaunchedEffect(projectId) {
-        voicebanks = app.voicebankRepository.listVoicebanks()
+        voicebanksLoaded = true
     }
 
     val folderPicker = rememberLauncherForActivityResult(

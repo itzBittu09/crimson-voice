@@ -51,11 +51,26 @@ pub unsafe extern "C" fn Java_com_example_crimsonvoice_engine_VocalEngineBridge_
     chunk_size_bytes: JInt,
 ) {
     let engine = VocalEngine::global();
-    engine.cache.configure(
+    let changed_chunk_size = engine.cache.configure(
         enable_use_multichunk_buffer != 0,
         enable_load_multichunk_buffer != 0,
         chunk_size_bytes.max(4096) as usize,
     );
+    if changed_chunk_size {
+        if let Ok(proj) = engine.project.read() {
+            for track in &proj.tracks {
+                let max_tick = track
+                    .notes
+                    .iter()
+                    .map(|n| n.start_tick.saturating_add(n.duration_ticks))
+                    .max()
+                    .unwrap_or(0);
+                if max_tick > 0 {
+                    engine.debounce_worker.mark_dirty(&track.track_id, 0, max_tick);
+                }
+            }
+        }
+    }
 }
 
 #[no_mangle]

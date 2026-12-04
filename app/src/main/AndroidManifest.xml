@@ -21,16 +21,19 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/title_activity_settings"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.CrimsonVoice" />
         <activity
             android:name=".ProjectComposerActivity"
             android:exported="false"
             android:label="@string/title_activity_composer"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.CrimsonVoice" />
         <activity
             android:name=".PianoRollActivity"
             android:exported="false"
             android:label="@string/title_activity_piano_roll"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.CrimsonVoice" />
     </application>
 </manifest>

@@ -133,7 +133,7 @@ impl ChunkCacheManager {
             .max(DEFAULT_CHUNK_SAMPLES)
     }
 
-    pub fn configure(&self, use_multichunk: bool, load_multichunk: bool, chunk_size_bytes: usize) {
+    pub fn configure(&self, use_multichunk: bool, load_multichunk: bool, chunk_size_bytes: usize) -> bool {
         let aligned_bytes = coerce_chunk_size_bytes(chunk_size_bytes);
         let new_samples = aligned_bytes / std::mem::size_of::<f32>();
         let mut changed_chunk_size = false;
@@ -155,6 +155,7 @@ impl ChunkCacheManager {
                 }
             }
         }
+        changed_chunk_size
     }
 
     pub fn get_config(&self) -> BufferingConfig {
@@ -255,18 +256,34 @@ impl ChunkCacheManager {
             return;
         }
 
-        // Resolve voicebank once if load_multichunk_buffer is enabled (batch preparation),
-        // or per-batch when disabled.
-        let preloaded_vb: Option<LoadedVoicebank> = if cfg.enable_load_multichunk_buffer {
-            track.voicebank_link.as_ref().and_then(|link| {
-                let mut lib = voicebank_lib.lock().ok()?;
-                lib.get_or_load(&link.internal_path, self.sample_rate).cloned()
-            })
-        } else {
-            None
-        };
+        // Resolve voicebank once (O(1) Arc clone).
+        let preloaded_vb: Option<Arc<LoadedVoicebank>> = track.voicebank_link.as_ref().and_then(|link| {
+            let mut lib = voicebank_lib.lock().ok()?;
+            lib.get_or_load(&link.internal_path, self.sample_rate)
+        });
 
-        // Pre-render overlapping notes in span into chunk buffers
+        let span_start_sample = (start_chunk * spc) as u64;
+        let span_end_sample = ((end_chunk + 1) * spc) as u64;
+        let vb_ref = preloaded_vb.as_deref();
+
+        // Synthesize each overlapping note once for the entire span instead of once per 4KB chunk.
+        let mut span_notes: Vec<(u64, Vec<f32>)> = Vec::new();
+        for note in &track.notes {
+            let note_start = tick_to_sample(note.start_tick, project.ppq, project.tempo_bpm, self.sample_rate);
+            let note_end = tick_to_sample(
+                note.start_tick.saturating_add(note.duration_ticks),
+                project.ppq,
+                project.tempo_bpm,
+                self.sample_rate,
+            );
+            if note_end <= span_start_sample || note_start >= span_end_sample {
+                continue;
+            }
+            let pcm = synthesize_note_pcm(note, project.ppq, project.tempo_bpm, self.sample_rate, vb_ref, g2p);
+            span_notes.push((note_start, pcm));
+        }
+
+        // Slice pre-rendered note PCM into chunk buffers
         let rendered_chunks: Vec<(usize, Option<Vec<f32>>)> = if cfg.enable_use_multichunk_buffer
             && chunk_indices.len() > 1
         {
@@ -284,14 +301,6 @@ impl ChunkCacheManager {
             std::thread::scope(|scope| {
                 for _ in 0..worker_count {
                     scope.spawn(|| {
-                        let vb_local = if preloaded_vb.is_some() {
-                            preloaded_vb.clone()
-                        } else {
-                            track.voicebank_link.as_ref().and_then(|link| {
-                                let mut lib = voicebank_lib.lock().ok()?;
-                                lib.get_or_load(&link.internal_path, self.sample_rate).cloned()
-                            })
-                        };
                         loop {
                             let idx = next_batch.fetch_add(1, Ordering::Relaxed);
                             if idx >= batches.len() {
@@ -299,15 +308,10 @@ impl ChunkCacheManager {
                             }
                             let mut local_out = Vec::with_capacity(batches[idx].len());
                             for &chunk_idx in batches[idx] {
-                                let pcm = render_single_chunk(
-                                    track,
-                                    project.ppq,
-                                    project.tempo_bpm,
-                                    self.sample_rate,
+                                let pcm = slice_notes_into_chunk(
+                                    &span_notes,
                                     chunk_idx,
                                     spc,
-                                    vb_local.as_ref(),
-                                    g2p,
                                 );
                                 local_out.push((chunk_idx, pcm));
                             }
@@ -321,27 +325,10 @@ impl ChunkCacheManager {
             results.extend(collected.into_inner().unwrap_or_default());
             results
         } else {
-            let vb_local = if preloaded_vb.is_some() {
-                preloaded_vb
-            } else {
-                track.voicebank_link.as_ref().and_then(|link| {
-                    let mut lib = voicebank_lib.lock().ok()?;
-                    lib.get_or_load(&link.internal_path, self.sample_rate).cloned()
-                })
-            };
             chunk_indices
                 .iter()
                 .map(|&chunk_idx| {
-                    let pcm = render_single_chunk(
-                        track,
-                        project.ppq,
-                        project.tempo_bpm,
-                        self.sample_rate,
-                        chunk_idx,
-                        spc,
-                        vb_local.as_ref(),
-                        g2p,
-                    );
+                    let pcm = slice_notes_into_chunk(&span_notes, chunk_idx, spc);
                     (chunk_idx, pcm)
                 })
                 .collect()
@@ -367,41 +354,28 @@ impl ChunkCacheManager {
     }
 }
 
-fn render_single_chunk(
-    track: &VocalTrack,
-    ppq: u32,
-    tempo_bpm: f64,
-    sample_rate: u32,
+fn slice_notes_into_chunk(
+    span_notes: &[(u64, Vec<f32>)],
     chunk_idx: usize,
     samples_per_chunk: usize,
-    voicebank: Option<&LoadedVoicebank>,
-    g2p: &G2pRegistry,
 ) -> Option<Vec<f32>> {
     let chunk_start_sample = (chunk_idx * samples_per_chunk) as u64;
     let chunk_end_sample = chunk_start_sample + samples_per_chunk as u64;
 
     let mut buffer: Option<Vec<f32>> = None;
 
-    for note in &track.notes {
-        let note_start = tick_to_sample(note.start_tick, ppq, tempo_bpm, sample_rate);
-        let note_end = tick_to_sample(
-            note.start_tick.saturating_add(note.duration_ticks),
-            ppq,
-            tempo_bpm,
-            sample_rate,
-        );
-        if note_end <= chunk_start_sample || note_start >= chunk_end_sample {
+    for (note_start, note_pcm) in span_notes {
+        let note_end = note_start + note_pcm.len() as u64;
+        if note_end <= chunk_start_sample || *note_start >= chunk_end_sample {
             continue;
         }
 
-        let note_pcm = synthesize_note_pcm(note, ppq, tempo_bpm, sample_rate, voicebank, g2p);
         let out = buffer.get_or_insert_with(|| vec![0.0f32; samples_per_chunk]);
-
-        let overlap_start = chunk_start_sample.max(note_start);
-        let overlap_end = chunk_end_sample.min(note_start + note_pcm.len() as u64);
+        let overlap_start = chunk_start_sample.max(*note_start);
+        let overlap_end = chunk_end_sample.min(note_end);
         for s in overlap_start..overlap_end {
             let dst_i = (s - chunk_start_sample) as usize;
-            let src_i = (s - note_start) as usize;
+            let src_i = (s - *note_start) as usize;
             if dst_i < out.len() && src_i < note_pcm.len() {
                 out[dst_i] += note_pcm[src_i];
             }

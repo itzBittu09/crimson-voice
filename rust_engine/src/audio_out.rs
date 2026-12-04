@@ -501,8 +501,17 @@ fn open_and_start_stream(
 
             let actual_sr = (api.stream_get_sample_rate)(stream);
             if actual_sr > 0 {
+                let new_sr = actual_sr as u32;
                 if let Ok(mut t) = ctx.transport.lock() {
-                    t.sample_rate = actual_sr as u32;
+                    if t.sample_rate != new_sr && t.sample_rate > 0 {
+                        let ratio = new_sr as f64 / t.sample_rate as f64;
+                        t.playhead_sample = ((t.playhead_sample as f64) * ratio).round() as u64;
+                        t.loop_start_sample = ((t.loop_start_sample as f64) * ratio).round() as u64;
+                        t.loop_end_sample = ((t.loop_end_sample as f64) * ratio).round() as u64;
+                        t.sample_rate = new_sr;
+                        ctx.playhead_sample_atomic
+                            .store(t.playhead_sample, Ordering::Relaxed);
+                    }
                 }
             }
 

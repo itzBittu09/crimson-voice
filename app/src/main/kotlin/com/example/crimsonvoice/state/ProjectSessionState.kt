@@ -432,24 +432,31 @@ class ProjectSessionState(
 
     fun triggerLiveNotePreview(trackId: String, note: VocalNote) {
         val track = _activeProject.value?.tracks?.firstOrNull { it.trackId == trackId }
-        engineBridge.triggerLiveNotePreview(
-            trackId = trackId,
-            midiNote = note.midiNote,
-            lyric = note.lyric,
-            phonemes = note.phonemes,
-            voicebankPath = track?.voicebankLink?.internalPath,
-        )
+        val voicebankPath = track?.voicebankLink?.internalPath
+        scope.launch(Dispatchers.Default) {
+            engineBridge.triggerLiveNotePreview(
+                trackId = trackId,
+                midiNote = note.midiNote,
+                lyric = note.lyric,
+                phonemes = note.phonemes,
+                voicebankPath = voicebankPath,
+            )
+        }
     }
 
     fun triggerMidiKeyPreview(trackId: String, midiNote: Int) {
         val track = _activeProject.value?.tracks?.firstOrNull { it.trackId == trackId }
-        engineBridge.triggerLiveNotePreview(
-            trackId = trackId,
-            midiNote = midiNote.coerceIn(0, 127),
-            lyric = "a",
-            phonemes = listOf("a"),
-            voicebankPath = track?.voicebankLink?.internalPath,
-        )
+        val voicebankPath = track?.voicebankLink?.internalPath
+        val safeMidi = midiNote.coerceIn(0, 127)
+        scope.launch(Dispatchers.Default) {
+            engineBridge.triggerLiveNotePreview(
+                trackId = trackId,
+                midiNote = safeMidi,
+                lyric = "a",
+                phonemes = listOf("a"),
+                voicebankPath = voicebankPath,
+            )
+        }
     }
 
     fun undo(): Boolean {
@@ -740,6 +747,14 @@ class ProjectSessionState(
             var lastNs = System.nanoTime()
             while (isActive && _transport.value.isPlaying) {
                 delay(33L)
+                if (engineBridge.isNativeLoaded) {
+                    val nativeTick = engineBridge.getPlayheadTick().coerceAtLeast(0L)
+                    _transport.update { state ->
+                        if (!state.isPlaying) return@update state
+                        state.copy(playheadTick = nativeTick)
+                    }
+                    continue
+                }
                 val nowNs = System.nanoTime()
                 val elapsedSec = ((nowNs - lastNs).coerceAtLeast(0L)) / 1_000_000_000.0
                 lastNs = nowNs
