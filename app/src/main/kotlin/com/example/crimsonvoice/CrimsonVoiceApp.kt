@@ -6,13 +6,16 @@ import com.example.crimsonvoice.data.ProjectRepository
 import com.example.crimsonvoice.data.SettingsRepository
 import com.example.crimsonvoice.data.VocalProject
 import com.example.crimsonvoice.data.VoicebankRepository
+import com.example.crimsonvoice.engine.AndroidAudioFocusController
+import com.example.crimsonvoice.engine.VocalEngineBridge
+import com.example.crimsonvoice.state.ProjectSessionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Process-wide singleton preserving repositories, settings, active project, and (in Phases 2-3)
- * the active AAudio stream, chunked RAM cache, and Undo/Redo stack across activity transitions.
+ * Process-wide singleton preserving repositories, settings, shared score/transport session state,
+ * chunked RAM cache bridge, and Undo/Redo stack across activity transitions.
  */
 class CrimsonVoiceApp : Application() {
     lateinit var projectRepository: ProjectRepository
@@ -21,46 +24,58 @@ class CrimsonVoiceApp : Application() {
         private set
     lateinit var voicebankRepository: VoicebankRepository
         private set
+    lateinit var engineBridge: VocalEngineBridge
+        private set
+    lateinit var audioFocusController: AndroidAudioFocusController
+        private set
+    lateinit var sessionState: ProjectSessionState
+        private set
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    private val _activeProjectId = MutableStateFlow<String?>(null)
-    val activeProjectId: StateFlow<String?> = _activeProjectId.asStateFlow()
+    val activeProjectId: StateFlow<String?>
+        get() = sessionState.activeProjectId
 
-    private val _activeProject = MutableStateFlow<VocalProject?>(null)
-    val activeProject: StateFlow<VocalProject?> = _activeProject.asStateFlow()
+    val activeProject: StateFlow<VocalProject?>
+        get() = sessionState.activeProject
 
     override fun onCreate() {
         super.onCreate()
         projectRepository = ProjectRepository(filesDir)
         settingsRepository = SettingsRepository(filesDir)
         voicebankRepository = VoicebankRepository(filesDir)
-        _settings.value = settingsRepository.load()
+        val loadedSettings = settingsRepository.load()
+        _settings.value = loadedSettings
+        engineBridge = VocalEngineBridge()
+        sessionState = ProjectSessionState(
+            projectRepository = projectRepository,
+            engineBridge = engineBridge,
+            initialSettings = loadedSettings,
+        )
+        audioFocusController = AndroidAudioFocusController(
+            context = this,
+            engineBridge = engineBridge,
+            onSystemPauseRequested = { sessionState.pausePlayback() },
+        )
+        sessionState.onBeforeStartPlayback = { audioFocusController.requestFocusForPlayback() }
+        sessionState.onPlaybackStopped = { audioFocusController.abandonFocus() }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val saved = settingsRepository.save(transform(_settings.value))
         _settings.value = saved
+        sessionState.applySettings(saved)
     }
 
-    fun openProjectInSession(projectId: String): VocalProject? {
-        val loaded = projectRepository.loadProject(projectId) ?: return null
-        _activeProjectId.value = projectId
-        _activeProject.value = loaded
-        return loaded
-    }
+    fun openProjectInSession(projectId: String, forceReload: Boolean = false): VocalProject? =
+        sessionState.openProject(projectId, forceReloadFromDisk = forceReload)
 
     fun updateActiveProject(projectId: String, updated: VocalProject) {
-        _activeProjectId.value = projectId
-        _activeProject.value = updated
-        projectRepository.saveProject(projectId, updated)
+        sessionState.updateActiveProjectMetadata(projectId, updated)
     }
 
     fun clearActiveProjectIfMatches(projectId: String) {
-        if (_activeProjectId.value == projectId) {
-            _activeProjectId.value = null
-            _activeProject.value = null
-        }
+        sessionState.clearActiveProjectIfMatches(projectId)
     }
 }

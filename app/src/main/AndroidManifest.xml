@@ -22,5 +22,15 @@
             android:exported="false"
             android:label="@string/title_activity_settings"
             android:theme="@style/Theme.CrimsonVoice" />
+        <activity
+            android:name=".ProjectComposerActivity"
+            android:exported="false"
+            android:label="@string/title_activity_composer"
+            android:theme="@style/Theme.CrimsonVoice" />
+        <activity
+            android:name=".PianoRollActivity"
+            android:exported="false"
+            android:label="@string/title_activity_piano_roll"
+            android:theme="@style/Theme.CrimsonVoice" />
     </application>
 </manifest>

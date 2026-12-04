@@ -60,6 +60,7 @@ import java.util.Date
 
 class MainActivity : ComponentActivity() {
     private val app by lazy { application as CrimsonVoiceApp }
+    private var resumeTick by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,12 +69,21 @@ class MainActivity : ComponentActivity() {
             CrimsonVoiceTheme {
                 ProjectManagerScreen(
                     app = app,
+                    refreshTrigger = resumeTick,
                     onOpenSettings = {
                         startActivity(Intent(this, SettingsActivity::class.java))
+                    },
+                    onOpenComposer = { projectId ->
+                        startActivity(ProjectComposerActivity.createIntent(this, projectId))
                     },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick++
     }
 }
 
@@ -81,11 +91,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ProjectManagerScreen(
     app: CrimsonVoiceApp,
+    refreshTrigger: Int,
     onOpenSettings: () -> Unit,
+    onOpenComposer: (String) -> Unit,
 ) {
     val settings by app.settings.collectAsState()
     val activeProjectId by app.activeProjectId.collectAsState()
-    var projects by remember { mutableStateOf(app.projectRepository.listProjects()) }
+    var projects by remember(refreshTrigger) { mutableStateOf(app.projectRepository.listProjects()) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<ProjectSummary?>(null) }
@@ -99,12 +111,10 @@ private fun ProjectManagerScreen(
 
     fun openProject(summary: ProjectSummary) {
         val loaded = app.openProjectInSession(summary.projectId)
-        scope.launch {
-            if (loaded != null) {
-                snackbarHostState.showSnackbar(
-                    "Loaded '${loaded.projectName}' (${loaded.tracks.size} track). Composer opens in Phase 2."
-                )
-            } else {
+        if (loaded != null) {
+            onOpenComposer(summary.projectId)
+        } else {
+            scope.launch {
                 snackbarHostState.showSnackbar("Failed to read ${summary.projectId}.vproj.json")
             }
         }
@@ -203,9 +213,7 @@ private fun ProjectManagerScreen(
                 app.openProjectInSession(newId)
                 refreshProjects()
                 showCreateDialog = false
-                scope.launch {
-                    snackbarHostState.showSnackbar("Created ${created.projectName} ($newId.vproj.json)")
-                }
+                onOpenComposer(newId)
             },
         )
     }

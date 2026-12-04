@@ -9,6 +9,18 @@
     ".kt": {
       "enabled": true,
       "run": "kotlin-language-server"
+    },
+    ".toml": {
+      "enabled": true,
+      "run": "taplo lsp stdio"
+    },
+    ".rs": {
+      "enabled": true,
+      "run": "rust-analyzer"
+    },
+    ".xml": {
+      "enabled": true,
+      "run": "lemminx"
     }
   }
 }

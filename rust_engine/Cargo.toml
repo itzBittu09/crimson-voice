@@ -1,0 +1,19 @@
+[package]
+name = "vocal_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Crimson Voice offline UTAU/Vocaloid synthesis, 4KB chunked cache, and AAudio output engine"
+
+[lib]
+name = "vocal_engine"
+crate-type = ["cdylib", "rlib"]
+
+[profile.dev]
+opt-level = 1
+debug = 1
+codegen-units = 1
+
+[profile.release]
+opt-level = 2
+codegen-units = 1
+strip = "symbols"
