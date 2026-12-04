@@ -1,0 +1,26 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+captures/
+local.properties
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# NDK / C++ / Rust build intermediates
+.cxx/
+.externalNativeBuild/
+native/**/target/
+*.o
+*.a
+
+# IDE / Editor
+.idea/
+*.iml
+.DS_Store
+*.swp
+*.swo
+*~

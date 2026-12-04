@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.CrimsonVoice" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
